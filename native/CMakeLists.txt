@@ -1,5 +1,30 @@
 cmake_minimum_required(VERSION 3.24)
+
+# macOS: match the pinned runtime's target exactly. Every object in the macos-arm64 tarball is built
+# for minos 14.0, arm64 only (its BUILDINFO cmake_flags). Both must be set BEFORE project(), which is
+# where CMake reads them into the toolchain. Left unset, Apple clang targets the host SDK's version
+# (26.x here), and a shim built that way loads on this machine and nowhere older; set lower than the
+# runtime, ld64 only warns "built for newer macOS version" and the result can crash on an older
+# macOS. CACHE so a caller can raise the floor, never lower it below the runtime's (checked below).
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS; must be >= the runtime's minos (14.0)")
+  set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "macOS architecture; the runtime ships arm64 only")
+endif()
+
 project(executorch_djl LANGUAGES CXX)
+
+if(APPLE)
+  if(CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS "14.0")
+    message(FATAL_ERROR
+      "CMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET} is below the runtime's minos 14.0. "
+      "ld64 would only warn, and the shim could then crash on the older macOS it claims to support.")
+  endif()
+  if(NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+    message(FATAL_ERROR
+      "CMAKE_OSX_ARCHITECTURES='${CMAKE_OSX_ARCHITECTURES}': the macos-arm64 runtime is arm64 only "
+      "(no x86_64 or universal2 row is published).")
+  endif()
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -81,7 +106,7 @@ endif()
 # resolved config and returns before any download or find_package.
 option(ET_PRINT_RESOLUTION "Print resolved runtime config and exit (host-test seam)" OFF)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/EtRuntimePin.cmake)
-set(ET_RUNTIME_VARIANT "logging" CACHE STRING "Runtime variant: logging (fallback) | bare (Linux-only bench) | devtools (shipped on linux-x86_64; platform-keyed via native/variant_select.sh)")
+set(ET_RUNTIME_VARIANT "logging" CACHE STRING "Runtime variant: logging (fallback) | bare (Linux/macOS bench) | devtools (shipped on every platform; platform-keyed via native/variant_select.sh)")
 set(ET_INSTALL "" CACHE PATH "Explicit ExecuTorch install prefix (escape hatch); empty => fetch the pinned tarball")
 # ET_PLATFORM is the platform IDENTITY; ET_RUNTIME_ROW is the pin-row LOOKUP KEY. They coincide on
 # Linux but not on Windows, which publishes two rows for one platform: `windows-x86_64` (/MD, dynamic
@@ -95,14 +120,20 @@ set(ET_INSTALL "" CACHE PATH "Explicit ExecuTorch install prefix (escape hatch);
 # Both are CACHE vars (not plain set) deliberately: it lets the ET_PRINT_RESOLUTION host-test seam
 # force a foreign platform (-DET_PLATFORM=windows-x86_64) and assert the pin resolves, with no machine
 # of that platform present. See native/tests/cmake_resolution.sh.
+# APPLE is tested before the processor: `arm64` is also what CMAKE_SYSTEM_PROCESSOR reads on Apple
+# silicon, and before macOS support this branch order sent a Mac to the linux-aarch64 row. Keyed on
+# the architecture we are BUILDING for (CMAKE_OSX_ARCHITECTURES, pinned above) rather than the host
+# processor, which on a Rosetta-translated cmake reads x86_64.
 if(WIN32)
   set(_ET_PLATFORM_DEFAULT "windows-x86_64")
+elseif(APPLE)
+  set(_ET_PLATFORM_DEFAULT "macos-arm64")
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
   set(_ET_PLATFORM_DEFAULT "linux-aarch64")
 else()
   set(_ET_PLATFORM_DEFAULT "linux-x86_64")
 endif()
-set(ET_PLATFORM "${_ET_PLATFORM_DEFAULT}" CACHE STRING "Platform identity: windows-x86_64 | linux-x86_64 | linux-aarch64")
+set(ET_PLATFORM "${_ET_PLATFORM_DEFAULT}" CACHE STRING "Platform identity: windows-x86_64 | linux-x86_64 | linux-aarch64 | macos-arm64")
 
 # Derive the row default from ET_PLATFORM, NOT from WIN32: the host-test seam sets ET_PLATFORM on a
 # Linux box, and deriving from WIN32 there would resolve a Linux row under a Windows identity.
@@ -259,9 +290,11 @@ if(NOT ET_BUILD_QA AND NOT ET_BUILD_BENCH)
   add_library(executorch_djl SHARED
     ${CMAKE_CURRENT_SOURCE_DIR}/jni/executorch_djl_jni.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/jni/et_logging.cpp)
-  # jni_md.h sits in a platform-named subdir: include/linux vs include/win32.
+  # jni_md.h sits in a platform-named subdir: include/linux, include/win32 or include/darwin.
   if(WIN32)
     set(_JNI_MD_DIR "win32")
+  elseif(APPLE)
+    set(_JNI_MD_DIR "darwin")
   else()
     set(_JNI_MD_DIR "linux")
   endif()

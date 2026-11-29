@@ -14,13 +14,14 @@
 #   (which also covers the Windows Git-Bash fork). When it is unset, the identity is derived from
 #   the host via uname, the same derivation build_qa.sh and ubsan_gate.sh used to carry copies of.
 #
-#   ET_DEVTOOLS_SUPPORTED_PLATFORMS (input, default: all three shipped platforms): the platforms
+#   ET_DEVTOOLS_SUPPORTED_PLATFORMS (input, default: all four shipped platforms): the platforms
 #   whose shipped
 #   artifact links a devtools runtime, enabling the per-model profiling option. An engine-side
 #   decision, NOT a mirror of the pin: the pin publishes devtools for every platform as of
 #   1.4.1-3, and a platform joins this list once a test proves profiling works there. The cost of
 #   carrying it is +138 KB of .so and steady-state latency bounded under 0.35%
-#   (see docs/profiling.md). All three shipped platforms are now provisioned, so the list reads as
+#   (see docs/profiling.md). All four shipped platforms are now provisioned (macos-arm64 joined at
+#   pin 1.5.1-3, proved by ProfilingIT on Apple silicon), so the list reads as
 #   a full set -- it is still a list and not a constant, because emptying it or removing one entry
 #   is how a platform leaves, and native/tests/variant_select.sh pins that it is the list that
 #   decides rather than a hardcoded platform name.
@@ -34,6 +35,8 @@
 if [ -z "${ET_PLATFORM_IDENTITY:-}" ]; then
   case "$(uname -s)" in
     MINGW*|MSYS*) ET_PLATFORM_IDENTITY="windows-x86_64" ;;
+    # Before the uname -m arm below, which would otherwise read Apple silicon's `arm64` as Linux.
+    Darwin)       ET_PLATFORM_IDENTITY="macos-arm64" ;;
     *)
       case "$(uname -m)" in
         aarch64|arm64) ET_PLATFORM_IDENTITY="linux-aarch64" ;;
@@ -43,7 +46,7 @@ if [ -z "${ET_PLATFORM_IDENTITY:-}" ]; then
   esac
 fi
 
-ET_DEVTOOLS_SUPPORTED_PLATFORMS="${ET_DEVTOOLS_SUPPORTED_PLATFORMS-linux-x86_64 linux-aarch64 windows-x86_64}"
+ET_DEVTOOLS_SUPPORTED_PLATFORMS="${ET_DEVTOOLS_SUPPORTED_PLATFORMS-linux-x86_64 linux-aarch64 windows-x86_64 macos-arm64}"
 if [ -z "${ET_RUNTIME_VARIANT:-}" ]; then
   case " ${ET_DEVTOOLS_SUPPORTED_PLATFORMS} " in
     *" ${ET_PLATFORM_IDENTITY} "*) ET_RUNTIME_VARIANT=devtools ;;

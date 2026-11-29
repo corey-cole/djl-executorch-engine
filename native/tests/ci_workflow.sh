@@ -4,6 +4,13 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
 fail() { echo "FAIL: $1"; exit 1; }
+
+# The Windows job's own block: from its key to the next top-level job key. Scoped, so a check cannot
+# pass on text from a later job (build-executorch-shim-macos follows it), and short enough to land in
+# the pipe in one write -- streaming the whole file tail into `grep -q` raced under pipefail.
+windows_job() {
+  awk '/^  build-executorch-shim-windows:/{f=1; print; next} f && /^  [^ #]/{exit} f' "${WFJOB}"
+}
 # The caller workflow. The build steps themselves live in the reusable job below — asserting them
 # against this file is what made this suite red on main.
 WF=".github/workflows/native-build.yml"
@@ -33,11 +40,14 @@ grep -q 'executorch-libs-windows-x86_64' "${WFJOB}" || fail "windows artifact na
 # Scope the QA assertion to the windows job block (it is the last job in the file, so from its header to
 # EOF). A bare `grep build_qa.sh "${WFJOB}"` is vacuous — the linux job runs build_qa.sh too, so it would
 # stay green even if the windows QA step were deleted.
-awk '/^  build-executorch-shim-windows:/{f=1} f' "${WFJOB}" | grep -q 'build_qa.sh' \
+windows_job | grep -q 'build_qa.sh' \
   || fail "windows QA step missing (build_qa.sh not invoked in the windows job)"
 # linux-aarch64 is an active matrix row; its identity is the arm runner, asserted below.
 grep -qE '^\s*- platform: linux-aarch64' "${WFJOB}" || fail "linux-aarch64 matrix row missing"
-awk '/platform: linux-aarch64/{f=1} f' "${WFJOB}" \
+# awk prints only the row's own runner line and exits. Printing the rest of the file into `grep -q`
+# raced under pipefail: grep exits on the first match, awk takes SIGPIPE writing the remainder, and
+# the pipeline reports 141 -- a failure that appeared once the file grew past a pipe buffer.
+awk '/platform: linux-aarch64/{f=1} f && /runner:/{print; exit}' "${WFJOB}" \
   | grep -q 'runner: ubuntu-24.04-arm' \
   || fail "aarch64 row must run on ubuntu-24.04-arm"
 
@@ -63,13 +73,13 @@ grep -q 'engine-build@sha256:' .engine-build-image || fail ".engine-build-image 
 # verifying the wrong tarball — a silent supply-chain hole, which is why this is asserted here.
 # Scoped to the windows job block: the linux job has its own attestation step, so an unscoped grep
 # would stay green even if the windows one regressed.
-awk '/^  build-executorch-shim-windows:/{f=1} f' "${WFJOB}" \
+windows_job \
   | grep -q 'logging-windows-x86_64-static' \
   || fail "windows provenance gate must attest the -static tarball"
 
 # The CRT gate is what stands in for the (unavailable) clean-image test, so its absence from the
 # windows job would silently remove the only evidence behind the "no VC++ redist needed" claim.
-awk '/^  build-executorch-shim-windows:/{f=1} f' "${WFJOB}" \
+windows_job \
   | grep -q 'check_windows_crt.sh' \
   || fail "windows CRT gate missing (check_windows_crt.sh not invoked in the windows job)"
 

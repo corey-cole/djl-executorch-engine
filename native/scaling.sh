@@ -54,7 +54,9 @@ if [ -z "${MODEL:-}" ]; then
   fi
 fi
 
-NPROC="$(nproc)"
+# shellcheck source=native/portable.sh
+. "${BASH_SOURCE[0]%/*}/portable.sh"
+NPROC="$(et_ncpu)"
 if [ -z "${THREADS:-}" ]; then
   THREADS=""
   for t in 1 2 4 8; do

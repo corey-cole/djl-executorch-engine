@@ -7,6 +7,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
 fail() { echo "FAIL: $1"; exit 1; }
+# shellcheck source=native/portable.sh
+. native/portable.sh   # et_cmake_set_value / et_kv: BSD grep (macOS) has no -P
 
 # Platform-parameterized: CI runs this once per row that stages a bundle. Default keeps every
 # existing caller working unchanged.
@@ -39,7 +41,7 @@ case "${PLATFORM}" in
   linux-x86_64)
     # The ABI suffix is DERIVED from BUILDINFO, never hardcoded: it tracks the OpenVINO version
     # (2025.4.1 -> 2541), so a literal would be a thing to edit on every bump.
-    abi="$(grep -oP '^ov_abi=\K.*' "${DIR}/BUILDINFO")"
+    abi="$(et_kv ov_abi "${DIR}/BUILDINFO")"
     [ -n "${abi}" ] || fail "BUILDINFO carries no ov_abi"
     expected="libopenvino_c.so.${abi} libopenvino.so.${abi} libopenvino_intel_cpu_plugin.so"
     expected="${expected} libopenvino_ir_frontend.so.${abi} libtbb.so.12 libtbbbind_2_5.so.3"
@@ -72,8 +74,8 @@ count="$(ls -1 "${DIR}/lib" | wc -l)"
 # Flat, not nested: RPATH=$ORIGIN is what resolves the graph.
 find "${DIR}/lib" -mindepth 1 -type d | grep -q . && fail "lib/ must be flat, found a subdirectory"
 
-pin_ver="$(grep -oP 'set\(ET_RUNTIME_OPENVINO_VERSION "\K[^"]+' native/cmake/EtRuntimePin.cmake)"
-man_ver="$(grep -oP '^openvino_version=\K.*' "${DIR}/MANIFEST")"
+pin_ver="$(et_cmake_set_value ET_RUNTIME_OPENVINO_VERSION native/cmake/EtRuntimePin.cmake)"
+man_ver="$(et_kv openvino_version "${DIR}/MANIFEST")"
 [ "${pin_ver}" = "${man_ver}" ] || fail "MANIFEST openvino_version=${man_ver} != pin ${pin_ver}"
 
 # The bundle declares its own contents so the Java extractor copies names rather than reconstructing
@@ -81,14 +83,14 @@ man_ver="$(grep -oP '^openvino_version=\K.*' "${DIR}/MANIFEST")"
 # Windows one. Asserted against the actual lib/ directory, not just for presence: a MANIFEST that
 # disagrees with the tree would send the extractor after a file that is not there, failing at
 # dlopen rather than here.
-man_libs="$(grep -oP '^libs=\K.*' "${DIR}/MANIFEST" || true)"
+man_libs="$(et_kv libs "${DIR}/MANIFEST")"
 [ -n "${man_libs}" ] || fail "MANIFEST carries no libs"
 
 actual_libs="$(ls -1 "${DIR}/lib" | LC_ALL=C sort | tr '\n' ' ')"
 [ "${man_libs} " = "${actual_libs}" ] \
   || fail "MANIFEST libs disagree with lib/: manifest='${man_libs}' actual='${actual_libs%% }'"
 
-man_clib="$(grep -oP '^c_library=\K.*' "${DIR}/MANIFEST" || true)"
+man_clib="$(et_kv c_library "${DIR}/MANIFEST")"
 [ -n "${man_clib}" ] || fail "MANIFEST carries no c_library"
 [ -f "${DIR}/lib/${man_clib}" ] || fail "c_library names a file that is not in lib/: ${man_clib}"
 # It must be the C API library specifically -- pointing OPENVINO_LIB_PATH at any other library in

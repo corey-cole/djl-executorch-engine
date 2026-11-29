@@ -7,7 +7,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 
 out="$(PRINT_BUILD_CONFIG=1 bash native/build.sh)"
 # The shipped runtime variant is an engine-side decision keyed on the platform, not a mirror of what
-# the pin publishes. All three shipped platforms are provisioned, so this asserts build.sh reaches
+# the pin publishes. All four shipped platforms are provisioned, so this asserts build.sh reaches
 # the shared selector at all; native/tests/variant_select.sh covers the rule for every identity.
 grep -q 'ET_RUNTIME_VARIANT=devtools' <<<"${out}" || fail "linux-x86_64 must default to devtools"
 grep -q 'STAGE_SO=1'                  <<<"${out}" || fail "default STAGE_SO not 1"
@@ -41,16 +41,30 @@ rc=0
 out="$(JAVA_HOME=/nonexistent bash native/build.sh 2>&1)" || rc=$?
 test "${rc}" -ne 0 || fail "build.sh must fail when the JDK headers are absent"
 grep -q 'jni_md.h\|JAVA_HOME' <<<"${out}" || fail "JDK failure must name what is missing"
-grep -q 'local_build_wrapper.sh' <<<"${out}" || fail "JDK failure must point at the wrapper"
+# The remedy is per host: on Linux the pinned container supplies a JDK, on macOS (which has no
+# container path) java_home is how a JDK is found.
+if [ "$(uname -s)" = Darwin ]; then
+  grep -q 'java_home' <<<"${out}" || fail "JDK failure on macOS must point at /usr/libexec/java_home"
+else
+  grep -q 'local_build_wrapper.sh' <<<"${out}" || fail "JDK failure must point at the wrapper"
+fi
 
 # Ninja must still be absent AFTER the JDK assertion passes, so supply a real JDK root derived
 # host-independently from `java`; if the host has no java, the ninja path cannot be exercised
 # (build.sh asserts JDK first) and the subtest is skipped.
 JDK_ROOT="$(readlink -f "$(command -v java 2>/dev/null)" 2>/dev/null)" \
   && JDK_ROOT="$(dirname "$(dirname "${JDK_ROOT}")")"
-if [ -n "${JDK_ROOT:-}" ] && [ -f "${JDK_ROOT}/include/linux/jni_md.h" ]; then
+# On macOS `java` is a /usr/bin stub, so readlink finds no JDK; java_home is the real lookup there.
+# The PATH must keep /usr/bin:/bin on macOS: build.sh calls uname to pick the host arm, and with no
+# uname it would take the Linux arm and fail on the JDK instead. Homebrew's ninja lives outside them.
+JNI_MD=linux; NO_NINJA_PATH=/nonexistent-bin
+if [ "$(uname -s)" = Darwin ]; then
+  JDK_ROOT="$(/usr/libexec/java_home 2>/dev/null || true)"
+  JNI_MD=darwin; NO_NINJA_PATH=/usr/bin:/bin:/usr/sbin:/sbin
+fi
+if [ -n "${JDK_ROOT:-}" ] && [ -f "${JDK_ROOT}/include/${JNI_MD}/jni_md.h" ]; then
   rc=0
-  out="$(JAVA_HOME="${JDK_ROOT}" PATH=/nonexistent-bin /bin/bash native/build.sh 2>&1)" || rc=$?
+  out="$(JAVA_HOME="${JDK_ROOT}" PATH="${NO_NINJA_PATH}" /bin/bash native/build.sh 2>&1)" || rc=$?
   test "${rc}" -ne 0 || fail "build.sh must fail when ninja is absent"
   grep -q 'ninja not on PATH' <<<"${out}" || fail "toolchain failure must name ninja"
 fi

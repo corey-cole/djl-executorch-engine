@@ -1,9 +1,9 @@
 # Building and testing
 
-> **Status:** desktop **linux-x86_64**, **linux-aarch64** and **windows-x86_64** are supported.
-> These steps build what exists today — the ExecuTorch runtime, our JNI shim, and the JVM + native
-> test suites. The Docker prerequisite below applies to the Linux build only; Windows builds with
-> MSVC 2022 and no container.
+> **Status:** desktop **linux-x86_64**, **linux-aarch64**, **windows-x86_64** and **macos-arm64**
+> are supported. These steps build what exists today — the ExecuTorch runtime, our JNI shim, and the
+> JVM + native test suites. The Docker prerequisite below applies to the Linux build only; Windows
+> builds with MSVC 2022 and macOS with Apple clang, both with no container.
 
 ## 1. Prerequisites
 
@@ -40,7 +40,7 @@ digest lives in `.engine-build-image` (see [Bumping the toolchain image](#bumpin
 below) — and runs the build **inside it**, so the staged `.so` keeps its **glibc-2.28 floor**
 (RHEL8+). The image is pulled by digest, never built locally, and the first run pays the pull.
 Inside the container, CMake `FetchContent`s the pinned runtime for this platform's variant
-(`devtools` on all three shipped platforms; see `native/variant_select.sh`), compiles the shim, and
+(`devtools` on all four shipped platforms; see `native/variant_select.sh`), compiles the shim, and
 stages it into `src/main/resources/native/linux-x86_64/`. It is fast — there is no ExecuTorch
 build.
 
@@ -102,6 +102,34 @@ Linux/macOS shim build was unoptimized until this was fixed, **including the art
 into the released JAR**. Measured end-to-end through `EtSymbolBlock` on a 41-input model: ~104.9us
 at the old (accidental) `-O0` vs ~39.9us at `-O3`, roughly 2.6x. Output is `executorch_djl.dll` (no
 `lib` prefix), staged into `src/main/resources/native/windows-x86_64/`.
+
+## 4b. macOS (Apple silicon)
+
+Like Windows, macOS has no container: the manylinux image exists to hold a glibc floor, and macOS's
+floor is the **deployment target** instead, which does not leak from the build host. `native/build.sh`
+detects Darwin and takes the macOS path:
+
+```bash
+export JAVA_HOME="$(/usr/libexec/java_home)"   # any JDK; headers only (include/darwin/jni_md.h)
+brew install cmake ninja                        # asserted by build.sh, never installed by it
+./native/build.sh                               # stages src/main/resources/native/macos-arm64/
+./native/tests/check_macos_dylib.sh             # minos <= 14.0, arm64 only, system deps only
+```
+
+- **arm64 only, minimum macOS 14.0.** The pinned `macos-arm64` runtime tarball is built for exactly
+  that (its `BUILDINFO` `cmake_flags`), and `native/CMakeLists.txt` sets `CMAKE_OSX_DEPLOYMENT_TARGET=14.0`
+  and `CMAKE_OSX_ARCHITECTURES=arm64` **before `project()`**, refusing anything lower or other. Unset,
+  Apple clang targets the build host's SDK (26.x on a current Mac), and the result loads there and
+  nowhere older. ld64 only *warns* about a too-low target, so `check_macos_dylib.sh` is the real gate,
+  and CI runs it before upload.
+- **No OpenVINO.** The macOS runtime ships neither the delegate nor a bundle; `openvinoUnsupportedTest`
+  is the leg that runs there.
+- **No LeakSanitizer.** `native/build_qa.sh` runs Catch2 and the harnesses under ASan + UBSan, but
+  Apple's ASan runtime does not implement leak detection on arm64, so the leak harness proves
+  ASan-clean staging and `grow=0` there, and the Linux rows prove no leaks. `native/ubsan_gate.sh`
+  (GCC's `-static-libubsan`) is Linux-only and says so.
+- **BSD userland.** The scripts avoid GNU-only idioms (`grep -P`, `nproc`, `mapfile`, `declare -A`)
+  through `native/portable.sh`, and run under macOS's `/bin/bash` 3.2 as well as a Homebrew bash.
 
 ## 5. Running the tests
 

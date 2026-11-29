@@ -7,17 +7,19 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
 fail() { echo "FAIL: $1"; exit 1; }
+# shellcheck source=native/portable.sh
+. native/portable.sh   # et_cmake_set_value / et_kv: BSD grep (macOS) has no -P
 
-pin="$(grep -oP 'set\(ET_RUNTIME_OPENVINO_VERSION "\K[^"]+' native/cmake/EtRuntimePin.cmake)"
+pin="$(et_cmake_set_value ET_RUNTIME_OPENVINO_VERSION native/cmake/EtRuntimePin.cmake)"
 [ -n "${pin}" ] || fail "no ET_RUNTIME_OPENVINO_VERSION in the pin"
 
-fixture="$(grep -oP '^openvino_version=\K.*' src/test/resources/models/openvino/MANIFEST)"
+fixture="$(et_kv openvino_version src/test/resources/models/openvino/MANIFEST)"
 [ "${pin}" = "${fixture}" ] \
   || fail "fixture MANIFEST openvino_version=${fixture} != pin ${pin} (see docs/openvino-version-bump.md)"
 
 staged="build/native-staging/${1:-linux-x86_64}/openvino/MANIFEST"
 if [ -f "${staged}" ]; then
-  bundle="$(grep -oP '^openvino_version=\K.*' "${staged}")"
+  bundle="$(et_kv openvino_version "${staged}")"
   [ "${pin}" = "${bundle}" ] || fail "bundle MANIFEST openvino_version=${bundle} != pin ${pin}"
 fi
 

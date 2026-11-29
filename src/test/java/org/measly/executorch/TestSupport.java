@@ -98,12 +98,14 @@ public final class TestSupport {
     /**
      * Skips the test (assumption) unless the native lib is loadable AND the shim links the
      * {@code etnp::lstm} custom op. The op arrives with {@code lib/cmake/ETNPExtras/}, which the
-     * Linux runtime tarballs ship and the Windows one does not, so on Windows the shim legitimately
-     * lacks the op — a skip, not a failure.
+     * Linux and macOS runtime tarballs ship and the Windows one does not, so on Windows the shim
+     * legitimately lacks the op — a skip, not a failure.
      *
-     * <p>Both Linux architectures qualify: the op is whole-archived wherever the tarball ships
-     * ETNPExtras, and CMake reports it as {@code etnp extras: LSTM op whole-archived}. Verified on
-     * linux-aarch64 at pin v1.4.1-3, where the golden vector matches.
+     * <p>Both Linux architectures and macos-arm64 qualify: the op is whole-archived wherever the
+     * tarball ships ETNPExtras, and CMake reports it as {@code etnp extras: LSTM op whole-archived}.
+     * Verified on linux-aarch64 at pin v1.4.1-3 and on macos-arm64 at pin v1.5.1-3, where the golden
+     * vector matches. The test excludes Windows rather than requiring Linux, so a platform that
+     * later ships ETNPExtras runs it by default instead of silently skipping.
      *
      * <p>This is a platform test standing in for a capability query, which is the wrong shape by
      * this project's own rule — see issue for exposing custom-op registration the way
@@ -112,7 +114,7 @@ public final class TestSupport {
     public static void assumeLstmModelAvailable() {
         loadNativeLibrary();
         String os = System.getProperty("os.name").toLowerCase();
-        if (!os.contains("linux")) {
+        if (os.contains("windows")) {
             Assumptions.abort(
                     "etnp::lstm ships with ETNPExtras, which the Windows runtime tarball does not"
                             + " carry; skipping on " + os);

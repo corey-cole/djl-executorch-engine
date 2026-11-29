@@ -54,6 +54,14 @@ jobs:
           NOTICES_REQUIRED: "1"
         run: ./native/tests/notices_staged.sh
 
+      # macos-arm64's notices come from a different runtime tarball (built by Apple clang, its own
+      # THIRD-PARTY-NOTICES tree), so the Linux check above says nothing about them.
+      - name: Assert the macOS license notices arrived
+        env:
+          NOTICES_DIR: "build/native-staging/macos-arm64/licenses"
+          NOTICES_REQUIRED: "1"
+        run: ./native/tests/notices_staged.sh
+
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:

@@ -70,7 +70,7 @@ if (!EtEngine.devtoolsAvailable()) {
 ```
 
 **Every platform this project ships answers `true`.** `linux-x86_64`, `linux-aarch64`, and
-`windows-x86_64` all link a `devtools` runtime as of pin v1.4.1-3, so the query above is a guard
+`windows-x86_64` all link a `devtools` runtime as of pin v1.4.1-3, and `macos-arm64` as of pin v1.5.1-3, so the query above is a guard
 for code that may run against an older engine or a hand-built shim, not a live platform split.
 
 The query still earns its place. `ET_DEVTOOLS_SUPPORTED_PLATFORMS` in `native/variant_select.sh` is
@@ -85,6 +85,7 @@ Verified on real hardware at pin v1.4.1-3, not inferred from the pin's contents:
 | `linux-x86_64` | `devtools`, `event_tracer=on` | native QA (ASan/LSan/UBSan) 45 cases / 210 assertions, leak harness 3/3; JVM suite green |
 | `linux-aarch64` | `devtools`, `event_tracer=on` | same QA figures on the radxa host; `ProfilingIT`'s devtools-**present** arm ran and passed |
 | `windows-x86_64` | `devtools` (static `/MT` row), `event_tracer=on` | MSVC build, static-CRT gate PASS, full JVM suite green, `openvinoTest` green; devtools-**present** arm ran and passed |
+| `macos-arm64` (pin v1.5.1-3) | `devtools`, `event_tracer=on` | Apple clang build, minos 14.0 / arm64 gate PASS; native QA (ASan/UBSan) 51 passed + 2 OpenVINO skips / 217 assertions, leak harness 3/3; full JVM suite green; devtools-**present** arm ran and passed |
 
 Windows mattered most, because it is the only platform that can prove the ETDump buffer is released
 correctly: `get_etdump_data()` returns an aligned allocation, and flatcc allocates with

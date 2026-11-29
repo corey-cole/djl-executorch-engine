@@ -6,6 +6,14 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
 fail() { echo "FAIL: $1"; exit 1; }
 
+# The Linux row assertions below name their platform explicitly (LX) rather than relying on the host
+# default, so this test means the same thing on every host. The host default gets its own assertion.
+LX=(-DET_PLATFORM=linux-x86_64)
+case "$(uname -s)" in
+  Darwin) HOST_DEFAULT=macos-arm64 ;;
+  *) case "$(uname -m)" in aarch64|arm64) HOST_DEFAULT=linux-aarch64 ;; *) HOST_DEFAULT=linux-x86_64 ;; esac ;;
+esac
+
 probe() {  # extra -D args; echoes the ET_RESOLUTION status line
   local b err; b="$(mktemp -d)"; err="${b}/err"
   cmake -S native -B "${b}" -DET_PRINT_RESOLUTION=ON "$@" >"${err}" 2>&1 \
@@ -22,20 +30,20 @@ probe_fails() {  # extra -D args; asserts configure FAILS and echoes the capture
   cat "${err}"; rm -rf "${b}"
 }
 
-out="$(probe)"                                            # default => fetch logging
+out="$(probe "${LX[@]}")"                                 # default => fetch logging
 grep -q 'resolution=fetch'                                     <<<"${out}" || fail "default not fetch"
 grep -q 'variant=logging'                                     <<<"${out}" || fail "default variant not logging"
 grep -q 'stem=executorch-runtime-1.5.1-logging-linux-x86_64'  <<<"${out}" || fail "default stem wrong"
 grep -q 'executorch-runtime-1.5.1-logging-linux-x86_64.tar.gz' <<<"${out}" || fail "default url wrong"
-# The pin must point at the v1.5.1-1 release: the ET version (1.5.1) is unchanged across pkgrevs, so
+# The pin must point at the v1.5.1-3 release: the ET version (1.5.1) is unchanged across pkgrevs, so
 # the tarball stem alone cannot distinguish them. Assert the release-tag path segment instead.
-grep -q '/download/v1.5.1-1/'                                <<<"${out}" || fail "pin is not at release v1.5.1-1"
+grep -q '/download/v1.5.1-3/'                                <<<"${out}" || fail "pin is not at release v1.5.1-3"
 
-out="$(probe -DET_RUNTIME_VARIANT=bare)"
+out="$(probe "${LX[@]}" -DET_RUNTIME_VARIANT=bare)"
 grep -q 'stem=executorch-runtime-1.5.1-bare-linux-x86_64'      <<<"${out}" || fail "bare stem wrong"
 grep -q 'executorch-runtime-1.5.1-bare-linux-x86_64.tar.gz'    <<<"${out}" || fail "bare url wrong"
 
-out="$(probe -DET_RUNTIME_VARIANT=devtools)"
+out="$(probe "${LX[@]}" -DET_RUNTIME_VARIANT=devtools)"
 grep -q 'stem=executorch-runtime-1.5.1-devtools-linux-x86_64'  <<<"${out}" || fail "devtools stem wrong"
 
 # Windows resolution, asserted from a Linux host: ET_PLATFORM is a cache var, so the ET_PRINT_RESOLUTION
@@ -56,7 +64,7 @@ grep -q 'row=windows-x86_64 '                                    <<<"${out}" || 
 grep -q 'executorch-runtime-1.5.1-logging-windows-x86_64.tar.gz' <<<"${out}" || fail "dynamic row url wrong"
 
 # Linux identity and row coincide; assert the split did not introduce a Linux-side divergence.
-out="$(probe)"
+out="$(probe "${LX[@]}")"
 grep -q 'row=linux-x86_64' <<<"${out}" || fail "linux row must equal linux platform"
 
 # linux-aarch64 is a live platform: the logging row must resolve under the aarch64 identity.
@@ -66,9 +74,20 @@ grep -q 'row=linux-aarch64'                                       <<<"${out}" ||
 grep -q 'stem=executorch-runtime-1.5.1-logging-linux-aarch64'     <<<"${out}" || fail "aarch64 stem wrong"
 grep -q 'executorch-runtime-1.5.1-logging-linux-aarch64.tar.gz'   <<<"${out}" || fail "aarch64 url wrong"
 
-# The default on this (Linux) host must be unaffected by ET_PLATFORM existing.
+# macos-arm64 is a live platform as of pin 1.5.1-3, publishing all three variants. Identity and row
+# coincide, as on Linux: there is one macOS row per variant, not a Windows-style CRT split.
+for v in logging devtools bare; do
+  out="$(probe -DET_PLATFORM=macos-arm64 -DET_RUNTIME_VARIANT="${v}")"
+  grep -q 'platform=macos-arm64 row=macos-arm64'                  <<<"${out}" || fail "macos ${v}: row must equal platform"
+  grep -q "stem=executorch-runtime-1.5.1-${v}-macos-arm64 "       <<<"${out}" || fail "macos ${v} stem wrong"
+  grep -q "executorch-runtime-1.5.1-${v}-macos-arm64.tar.gz"      <<<"${out}" || fail "macos ${v} url wrong"
+done
+
+# With no ET_PLATFORM, the host decides. On Apple silicon that must be macos-arm64: CMake reports
+# CMAKE_SYSTEM_PROCESSOR=arm64 there too, and before macOS support the aarch64 test caught it first,
+# resolving a Mac to the linux-aarch64 row.
 out="$(probe)"
-grep -q 'platform=linux-x86_64'                                  <<<"${out}" || fail "default platform not linux-x86_64"
+grep -q "platform=${HOST_DEFAULT} "                              <<<"${out}" || fail "default platform not ${HOST_DEFAULT}"
 
 # windows-x86_64 ships logging and devtools (the pin publishes devtools Windows rows as of
 # v1.4.1-3), so devtools must resolve; `bare` has no Windows row upstream, so it must fail with
