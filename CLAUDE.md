@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A DJL ([Deep Java Library](https://djl.ai/)) engine plugin that runs ExecuTorch (`.pte`) models. DJL 0.36.0 only supports the deprecated TorchScript export API; this engine adds ExecuTorch as a *separate* DJL engine so PyTorch models exported via the newer ExecuTorch backend can run under DJL, and to allow gradual migration off TorchScript. CPU-only, limited NDArray support. Group/coordinates: `org.measly:djl-executorch-engine`.
+A DJL ([Deep Java Library](https://djl.ai/)) engine plugin that runs ExecuTorch (`.pte`) models. DJL (through 0.40.0) only supports the deprecated TorchScript export API; this engine adds ExecuTorch as a *separate* DJL engine so PyTorch models exported via the newer ExecuTorch backend can run under DJL, and to allow gradual migration off TorchScript. CPU-only, limited NDArray support. Group/coordinates: `org.measly:djl-executorch-engine`.
 
 Supported platforms: `linux-x86_64`, `linux-aarch64`, `windows-x86_64` and `macos-arm64` (Apple silicon only, minimum macOS 14.0; added at pin `1.5.1-3`). **All four ship the `devtools` runtime variant** — the event tracer behind opt-in profiling — so `EtEngine.devtoolsAvailable()` answers `true` everywhere. It is still the contract, never the platform name: the list lives in `native/variant_select.sh` (`ET_DEVTOOLS_SUPPORTED_PLATFORMS`) and a platform can leave it, and an explicit `ET_RUNTIME_VARIANT=logging` build answers `false` on an otherwise provisioned platform. `bare` remains a benchmarking build for Linux and macOS (never Windows), and `ET_RUNTIME_VARIANT` still overrides the list for benchmarking.
 

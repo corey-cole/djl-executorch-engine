@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDManager;
 import ai.djl.ndarray.types.DataType;
@@ -30,12 +31,24 @@ public class EtNDManagerTest {
         }
     }
 
-    // Obviously this would need to be updated if we ever add support for INT16.
+    // Obviously this would need to be updated if we ever add support for INT16. The buffer must be
+    // a ShortBuffer: since DJL 0.39, BaseNDManager.validateBuffer rejects a buffer whose element type
+    // does not match the target dtype, so a mismatched buffer never reaches our dtype switch.
     @Test
     void createUnsupportedNumericTypeThrows() {
         try (NDManager manager = NDManager.newBaseManager("ExecuTorch")) {
-            IntBuffer buffer = IntBuffer.wrap(new int[] {1, 2});
+            ShortBuffer buffer = ShortBuffer.wrap(new short[] {1, 2});
             assertThrows(UnsupportedOperationException.class, () -> manager.create(buffer, new Shape(2), DataType.INT16));
+        }
+    }
+
+    // DJL >= 0.39 validates the buffer's element type against the dtype before we copy anything; pin
+    // that, so a DJL change that drops the check is noticed rather than silently reinterpreting bytes.
+    @Test
+    void createWithMismatchedBufferTypeThrows() {
+        try (NDManager manager = NDManager.newBaseManager("ExecuTorch")) {
+            IntBuffer buffer = IntBuffer.wrap(new int[] {1, 2});
+            assertThrows(IllegalArgumentException.class, () -> manager.create(buffer, new Shape(2), DataType.INT16));
         }
     }
 
