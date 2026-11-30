@@ -8,6 +8,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
 fail() { echo "FAIL: $1"; exit 1; }
+# shellcheck source=native/portable.sh
+. native/portable.sh   # et_cmake_set_value / et_kv: BSD grep (macOS) has no -P
 
 decide() {  # <platform> [supported-set]; echoes the OV_RESOLUTION line
   local platform="$1"
@@ -28,7 +30,7 @@ grep -q 'url=https://'     <<<"${out}" || fail "linux-x86_64 url must be literal
 
 # The version must come from the pin, not a literal here -- OpenVINO versions independently of
 # ExecuTorch, so a hardcode would make this a file to edit on an unrelated bump.
-pin_ver="$(grep -oP 'set\(ET_RUNTIME_OPENVINO_VERSION "\K[^"]+' native/cmake/EtRuntimePin.cmake)"
+pin_ver="$(et_cmake_set_value ET_RUNTIME_OPENVINO_VERSION native/cmake/EtRuntimePin.cmake)"
 grep -q "version=${pin_ver}" <<<"${out}" || fail "version not taken from the pin: ${out}"
 
 # Windows is supported: the runtime tarballs ship openvino_backend.lib, the pin publishes a
@@ -49,5 +51,12 @@ grep -q 'decision=unpublished' <<<"${out}" || fail "linux-aarch64 has no bundle 
 # about our decision rather than about upstream's publication schedule.
 out="$(decide linux-aarch64)"
 grep -q 'decision=unsupported' <<<"${out}" || fail "linux-aarch64 must be unsupported by default: ${out}"
+
+# macos-arm64 has no OpenVINO delegate in its runtime tarball and no bundle row in the pin. Off the
+# shipped list it is unsupported; put on it, the pin's answer is "unpublished", never a stage.
+out="$(decide macos-arm64)"
+grep -q 'decision=unsupported' <<<"${out}" || fail "macos-arm64 must be unsupported by default: ${out}"
+out="$(decide macos-arm64 'linux-x86_64 macos-arm64')"
+grep -q 'decision=unpublished' <<<"${out}" || fail "macos-arm64 has no bundle row: ${out}"
 
 echo "PASS: openvino pin selector"

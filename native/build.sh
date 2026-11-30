@@ -3,18 +3,27 @@ set -ex # Fail on error, print commands to log
 
 # shellcheck source=native/container_env.sh
 . "${BASH_SOURCE[0]%/*}/container_env.sh"
+# shellcheck source=native/portable.sh
+. "${BASH_SOURCE[0]%/*}/portable.sh"
 
 # Host fork. Under Git-Bash on Windows `uname -s` is MINGW64_NT-* or MSYS_NT-*. The caller must have
 # already activated the MSVC dev shell (see .github/workflows/native-build-job.yml); this script does
-# not activate VS itself. Everything Linux-only below (Corretto RPM, chown, dnf, nproc) is skipped.
-case "$(uname -s)" in
-  MINGW*|MSYS*) ET_HOST_OS=windows ;;
-  *)            ET_HOST_OS=linux ;;
-esac
+# not activate VS itself. Everything Linux-only below (chown, the glibc-floor warning, /workspace) is
+# skipped there and on macOS. macOS builds natively with Apple clang -- there is no container, as on
+# Windows, because the manylinux image exists to hold a glibc floor that macOS does not have.
+ET_HOST_OS="$(et_host_os)"
 # Platform identity of the artifact this run produces. Derived from the host alone, so it is safe to
 # compute here -- PRINT_OPENVINO_RESOLUTION reads it without building anything.
 if [ "${ET_HOST_OS}" = "windows" ]; then
   OUT_PLATFORM="windows-x86_64"; OUT_LIB="executorch_djl.dll"
+elif [ "${ET_HOST_OS}" = "macos" ]; then
+  # Apple silicon only: the runtime publishes no x86_64 or universal2 macOS row. Tested on the
+  # kernel's answer, not `uname -m` alone, which reads x86_64 inside a Rosetta-translated shell on an
+  # arm64 machine -- sysctl.proc_translated says whether that is what is happening.
+  if [ "$(uname -m)" != "arm64" ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" != "1" ]; then
+    echo "macOS on $(uname -m) is unsupported: the runtime ships macos-arm64 only" >&2; exit 1
+  fi
+  OUT_PLATFORM="macos-arm64"; OUT_LIB="libexecutorch_djl.dylib"
 else
   case "$(uname -m)" in
     aarch64|arm64) OUT_PLATFORM="linux-aarch64" ;;
@@ -50,9 +59,11 @@ et_openvino_resolve() {
     *) OV_DECISION="unsupported"; return 0 ;;
   esac
 
-  OV_URL="$(grep -oPz "set\(ET_RUNTIME_OPENVINO_URL_${platform}\s+\"\K[^\"]+" "${PIN}" | tr -d '\0' || true)"
-  OV_SHA="$(grep -oPz "set\(ET_RUNTIME_OPENVINO_SHA256_${platform}\s+\"\K[^\"]+" "${PIN}" | tr -d '\0' || true)"
-  OV_VER="$(grep -oP 'set\(ET_RUNTIME_OPENVINO_VERSION "\K[^"]+' "${PIN}" || true)"
+  # et_cmake_set_value, not grep -oPz: BSD grep (macOS) has neither -P nor -z. It matches the name
+  # exactly, so the windows-x86_64 lookup cannot land on the -static alias row.
+  OV_URL="$(et_cmake_set_value "ET_RUNTIME_OPENVINO_URL_${platform}" "${PIN}")"
+  OV_SHA="$(et_cmake_set_value "ET_RUNTIME_OPENVINO_SHA256_${platform}" "${PIN}")"
+  OV_VER="$(et_cmake_set_value ET_RUNTIME_OPENVINO_VERSION "${PIN}")"
 
   if [ -z "${OV_URL}" ] || [ -z "${OV_SHA}" ]; then
     OV_DECISION="unpublished"
@@ -118,6 +129,16 @@ if [ "${ET_HOST_OS}" = "windows" ]; then
   test -f "${JAVA_HOME}/include/win32/jni_md.h" \
     || { echo "JDK headers not found under JAVA_HOME=${JAVA_HOME} (expected include/win32/jni_md.h)"; exit 1; }
   echo "JAVA_HOME=${JAVA_HOME}"
+elif [ "${ET_HOST_OS}" = "macos" ]; then
+  # Headers only, as everywhere. /usr/libexec/java_home is the macOS way to find a JDK, offered in
+  # the message rather than called: which JDK a build sees stays the caller's decision.
+  echo "--- JDK headers ---"
+  test -n "${JAVA_HOME:-}" \
+    || { echo "JAVA_HOME is unset: export JAVA_HOME=\$(/usr/libexec/java_home)"; exit 1; }
+  test -f "${JAVA_HOME}/include/darwin/jni_md.h" \
+    || { echo "no JDK headers under JAVA_HOME=${JAVA_HOME} (want include/darwin/jni_md.h);" \
+              "try JAVA_HOME=\$(/usr/libexec/java_home)"; exit 1; }
+  echo "JAVA_HOME=${JAVA_HOME}"
 else
   # Headers only; we never link libjvm. JAVA_HOME comes from the pinned image or from the host --
   # either way it is supplied, never installed here.
@@ -134,6 +155,13 @@ if [ "${ET_HOST_OS}" = "windows" ]; then
   command -v cl >/dev/null 2>&1 || { echo "cl.exe not on PATH: activate the VS dev shell first"; exit 1; }
   command -v ninja >/dev/null 2>&1 || { echo "ninja not on PATH: activate the VS dev shell first"; exit 1; }
   cl 2>&1 | head -1; cmake --version; ninja --version
+elif [ "${ET_HOST_OS}" = "macos" ]; then
+  echo "--- Toolchain (asserted, never installed) ---"
+  command -v ninja >/dev/null 2>&1 || { echo "ninja not on PATH: brew install ninja"; exit 1; }
+  command -v cmake >/dev/null 2>&1 || { echo "cmake not on PATH: brew install cmake"; exit 1; }
+  # No floor warning: the macOS floor is the deployment target (14.0), which native/CMakeLists.txt
+  # pins before project() whatever host builds it -- unlike glibc, it does not leak from the host.
+  clang++ --version | head -1; echo "macOS SDK $(xcrun --show-sdk-version)"; cmake --version | head -1; ninja --version
 else
   echo "--- Toolchain (asserted, never installed) ---"
   command -v ninja >/dev/null 2>&1 \
@@ -155,8 +183,11 @@ fi
 
 if [ "${ET_HOST_OS}" = "windows" ]; then
   JOBS="${JOBS:-${NUMBER_OF_PROCESSORS:-4}}"
+elif [ "${ET_HOST_OS}" = "macos" ]; then
+  JOBS="${JOBS:-$(et_ncpu)}"
+  cd "$(dirname "${BASH_SOURCE[0]}")/.."
 else
-  JOBS="${JOBS:-$(nproc)}"
+  JOBS="${JOBS:-$(et_ncpu)}"
   cd /workspace
 fi
 # native/build is disposable; its cached absolute paths won't match a fresh container, so wipe it.
@@ -219,7 +250,7 @@ if [ "${STAGE_SO}" = "1" ]; then
     TARBALL="native/build/openvino-runtime.tar.gz"
 
     curl -fsSL -o "${TARBALL}" "${OV_URL}"
-    echo "${OV_SHA}  ${TARBALL}" | sha256sum -c - \
+    et_sha256_check "${OV_SHA}" "${TARBALL}" \
       || { echo "OpenVINO bundle SHA256 mismatch -- refusing to stage"; exit 1; }
 
     rm -rf "${OV_OUT}"

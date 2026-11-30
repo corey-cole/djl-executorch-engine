@@ -18,7 +18,10 @@ if [ "$#" -gt 0 ]; then
   files=("$@")
 else
   cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  mapfile -t files < <(git ls-files '*.md')
+  # A read loop, not mapfile: mapfile is bash 4+, and on macOS `env bash` under Gradle's Exec
+  # resolves to /bin/bash 3.2, where it is "command not found".
+  files=()
+  while IFS= read -r f; do files+=("$f"); done < <(git ls-files '*.md')
 fi
 
 fail=0

@@ -33,7 +33,17 @@ inline void* stagingAlloc(size_t size) {
 #else
   // size is always a multiple of 64 by construction (see StagingSlot::ensure), satisfying C11's
   // aligned_alloc size/alignment multiple requirement.
-  return std::aligned_alloc(64, size);
+  //
+  // The parentheses around the name are load-bearing. The devtools runtime ships flatcc's
+  // portable/paligned_alloc.h, reached through etdump_flatcc.h before this header, and under clang
+  // it decides C11 aligned_alloc is unavailable and installs a function-like
+  // `#define aligned_alloc(a, s) __portable_aligned_alloc(a, s)`. That turns a plain
+  // `std::aligned_alloc(64, size)` into `std::__portable_aligned_alloc(...)`, which does not exist:
+  // a hard compile error on macOS (Apple clang). GCC on glibc never sees it because <cstdlib>
+  // defines _ISOC11_SOURCE there, which flatcc reads as "C11 present". A function-like macro only
+  // expands when its name is followed directly by `(`, so `(std::aligned_alloc)(...)` is immune
+  // whatever the include order, and still calls the real libc function (macOS >= 10.15).
+  return (std::aligned_alloc)(64, size);
 #endif
 }
 

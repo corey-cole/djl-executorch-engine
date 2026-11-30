@@ -26,10 +26,12 @@ ITERS="${ITERS:-1000}"
 # Host fork; see native/build.sh. Windows QA is Catch2-only: MSVC has ASan but no LeakSanitizer, so
 # et_leak_harness is structurally Linux-only (design §6). The Catch2 suite is also Windows' XNNPACK
 # gate, standing in for the nm post-link guard that cannot run under MSVC (design §3.4).
-case "$(uname -s)" in
-  MINGW*|MSYS*) ET_HOST_OS=windows ;;
-  *)            ET_HOST_OS=linux ;;
-esac
+# macOS runs the Linux arm with two differences: no <sys/sdt.h> to assert (et_probes.h compiles the
+# USDT half out off Linux), and no LeakSanitizer -- Apple's ASan runtime does not implement leak
+# detection on arm64, so the leak harness there proves ASan-clean staging and grow==0, not "no leaks".
+# shellcheck source=native/portable.sh
+. "${BASH_SOURCE[0]%/*}/portable.sh"
+ET_HOST_OS="$(et_host_os)"
 
 # Resolve the shipped runtime variant through the same rule build.sh and ubsan_gate.sh use -- the
 # QA tree must exercise the runtime that ships. variant_select.sh derives the platform identity
@@ -73,11 +75,15 @@ if [ "${ET_HOST_OS}" = "windows" ]; then
 else
   # <sys/sdt.h> ships in systemtap-sdt-devel and native/core/et_probes.h requires it. Assert it so a
   # missing header fails here by name rather than as a fatal error part-way through the compile.
-  test -e /usr/include/sys/sdt.h || {
-    echo "missing /usr/include/sys/sdt.h (systemtap-sdt-devel): native/core/et_probes.h needs it;"
-    echo "install it, or run QA via ./native/local_build_wrapper.sh native/build_qa.sh"; exit 1; }
+  if [ "${ET_HOST_OS}" = "linux" ]; then
+    test -e /usr/include/sys/sdt.h || {
+      echo "missing /usr/include/sys/sdt.h (systemtap-sdt-devel): native/core/et_probes.h needs it;"
+      echo "install it, or run QA via ./native/local_build_wrapper.sh native/build_qa.sh"; exit 1; }
+  else
+    echo "NOTE: macOS has no LeakSanitizer on arm64; the leak harness below runs under ASan + UBSan only"
+  fi
 
-  JOBS="${JOBS:-$(nproc)}"
+  JOBS="${JOBS:-$(et_ncpu)}"
   # Drop the tree only if it was configured for a different source root (container vs host); a same-root
   # re-run keeps it so the cached Catch2 build (native/asan/_deps) is reused, not rebuilt. CLEAN=1 forces.
   bash native/clean_stale_tree.sh native/asan native

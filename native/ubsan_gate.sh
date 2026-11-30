@@ -24,6 +24,15 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
+# Linux only, by name rather than by an opaque failure part-way in: the gate's whole mechanism is
+# GCC's -static-libubsan plus an ldd check, neither of which exists on macOS (Apple clang ships
+# UBSan only as a dylib) or under MSVC.
+case "$(uname -s)" in
+  Linux) ;;
+  *) echo "native/ubsan_gate.sh is Linux-only (got $(uname -s)); run it via ./native/local_build_wrapper.sh" >&2
+     exit 2 ;;
+esac
+
 BUILD_DIR="${BUILD_DIR:-native/ubsan}"
 JOBS="${JOBS:-$(nproc)}"
 

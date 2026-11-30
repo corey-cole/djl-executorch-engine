@@ -23,15 +23,19 @@ that work before you hand data to the translator.
 | `linux-x86_64` | `libexecutorch_djl.so` | `devtools` | Catch2 + leak harness under ASan + UBSan |
 | `linux-aarch64` | `libexecutorch_djl.so` | `devtools` | Catch2 + leak harness under ASan + UBSan |
 | `windows-x86_64` | `executorch_djl.dll` | `devtools` | Catch2 (MSVC has no LeakSanitizer) |
+| `macos-arm64` | `libexecutorch_djl.dylib` | `devtools` | Catch2 + leak harness under ASan + UBSan (no LeakSanitizer on Apple arm64) |
 
 The native library ships in a per-platform classifier jar (`<artifact>-<platform>.jar`) and is extracted
 on first load to a content-addressed cache — `%LOCALAPPDATA%\executorch-djl\<sha256>\` on Windows,
-`$XDG_CACHE_HOME` (or `~/.cache`) `/executorch-djl/<sha256>/` elsewhere. Set `EXECUTORCH_LIBRARY_PATH` to
+`$XDG_CACHE_HOME` (or `~/Library/Caches` on macOS, `~/.cache` on Linux) `/executorch-djl/<sha256>/`
+elsewhere. Set `EXECUTORCH_LIBRARY_PATH` to
 load a specific library instead and bypass extraction entirely.
 
-Windows is built with MSVC 2022. All three platforms ship the `devtools` runtime variant, which is
-what makes opt-in profiling available everywhere (see [docs/profiling.md](docs/profiling.md));
-`bare` remains a Linux-only benchmarking build (see `native/build_variants.sh`).
+Windows is built with MSVC 2022. macOS is Apple silicon only, built with Apple clang for a minimum of
+macOS 14.0 (no Intel or universal2 build: the runtime publishes none). All four platforms ship the
+`devtools` runtime variant, which is what makes opt-in profiling available everywhere (see
+[docs/profiling.md](docs/profiling.md)); `bare` remains a benchmarking build for Linux and macOS
+(see `native/build_variants.sh`).
 
 ## Add the dependency
 
@@ -47,13 +51,13 @@ dependencies {
 }
 ```
 
-Swap `linux-x86_64` for `linux-aarch64` or `windows-x86_64` (or add several) as needed.
+Swap `linux-x86_64` for `linux-aarch64`, `windows-x86_64` or `macos-arm64` (or add several) as needed.
 
 Models lowered to the **OpenVINO** delegate need one more capability. The OpenVINO runtime is tens of
 megabytes and ships as its own opt-in variant rather than inside the platform jar, so it is requested
 separately — and only where a bundle is published, today `linux-x86_64` and `windows-x86_64`.
 `linux-aarch64` links the delegate but has no runtime bundle, so a model lowered to OpenVINO is
-runnable there the moment one is supplied; `EtNative.backendRegistered` is what tells the two apart:
+runnable there the moment one is supplied (macOS has neither the delegate nor a bundle); `EtNative.backendRegistered` is what tells the two apart:
 
 ```kotlin
 runtimeOnly("org.measly:djl-executorch-engine:<version>") {

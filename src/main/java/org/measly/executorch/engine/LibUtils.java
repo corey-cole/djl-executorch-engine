@@ -85,13 +85,29 @@ public final class LibUtils {
         if (os.contains("windows") && x64) {
             return "windows-x86_64";
         }
+        // os.name is "Mac OS X" on every macOS release, including those no longer called OS X. Apple
+        // silicon only: the runtime publishes no x86_64 macOS row, so an Intel Mac (or an x86_64 JVM
+        // under Rosetta, which reports os.arch=x86_64) gets the unsupported error, not a wrong library.
+        if (os.startsWith("mac") && arm64) {
+            return "macos-arm64";
+        }
         throw new UnsupportedOperationException(
-                "ExecuTorch engine supports only linux-x86_64, linux-aarch64 and windows-x86_64, got: " + os + "/" + arch);
+                "ExecuTorch engine supports only linux-x86_64, linux-aarch64, windows-x86_64 and macos-arm64, got: "
+                        + os + "/" + arch);
     }
 
-    /** MSVC emits no `lib` prefix and a .dll suffix. Keep in sync with nativeLibName in build.gradle.kts. */
+    /**
+     * MSVC emits no `lib` prefix and a .dll suffix; Apple ld names a shared library .dylib. Keep in
+     * sync with nativeLibName in build.gradle.kts.
+     */
     static String libName(String platform) {
-        return platform.startsWith("windows-") ? "executorch_djl.dll" : "libexecutorch_djl.so";
+        if (platform.startsWith("windows-")) {
+            return "executorch_djl.dll";
+        }
+        if (platform.startsWith("macos-")) {
+            return "libexecutorch_djl.dylib";
+        }
+        return "libexecutorch_djl.so";
     }
 
     /**
@@ -113,6 +129,12 @@ public final class LibUtils {
         String xdg = System.getenv("XDG_CACHE_HOME");
         if (xdg != null && !xdg.isEmpty()) {
             return Paths.get(xdg, "executorch-djl");
+        }
+        // macOS keeps per-user caches in ~/Library/Caches, which Time Machine excludes and the OS may
+        // purge -- both right for a payload that is re-extracted on a miss. An explicit
+        // XDG_CACHE_HOME still wins above, so a user who points tools at XDG gets the same layout.
+        if (os.startsWith("mac")) {
+            return Paths.get(System.getProperty("user.home"), "Library", "Caches", "executorch-djl");
         }
         return Paths.get(System.getProperty("user.home"), ".cache", "executorch-djl");
     }

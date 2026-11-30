@@ -241,11 +241,21 @@ tasks.jacocoTestReport {
     }
 }
 
-val nativePlatforms = listOf("linux-x86_64", "linux-aarch64", "windows-x86_64")
+val nativePlatforms = listOf("linux-x86_64", "linux-aarch64", "windows-x86_64", "macos-arm64")
 
-// MSVC emits no `lib` prefix and a .dll suffix. Keep in sync with LibUtils.libName.
-fun nativeLibName(platform: String): String =
-    if (platform.startsWith("windows-")) "executorch_djl.dll" else "libexecutorch_djl.so"
+// MSVC emits no `lib` prefix and a .dll suffix; Apple ld names a shared library .dylib. Keep in sync
+// with LibUtils.libName.
+fun nativeLibName(platform: String): String = when {
+    platform.startsWith("windows-") -> "executorch_djl.dll"
+    platform.startsWith("macos-") -> "libexecutorch_djl.dylib"
+    else -> "libexecutorch_djl.so"
+}
+
+// The platform suffix names the architecture two ways: Linux says aarch64, Apple says arm64. Both are
+// Gradle's ARM64; testing for `aarch64` alone would publish macos-arm64 as an X86_64 variant, and a
+// consumer resolving by attribute on Apple silicon would then find no match.
+fun machineArchitecture(arch: String): String =
+    if (arch == "aarch64" || arch == "arm64") MachineArchitecture.ARM64 else MachineArchitecture.X86_64
 
 // Look for the platform's native library in build/native-staging/<platform>/<nativeLibName>
 val nativeStaging = layout.buildDirectory.dir("native-staging")
@@ -323,8 +333,8 @@ val openvinoJarTasks = nativePlatforms.map { platform ->
 // per-platform capability keeps the variants out of default resolution: without it, both native
 // variants match the standard JVM attribute set and an attribute-less consumer hits ambiguity.
 val nativeVariants = nativePlatforms.map { platform ->
-    val osFamily = platform.substringBefore("-") // linux / windows
-    val arch = platform.substringAfter("-") // x86_64 / aarch64
+    val osFamily = platform.substringBefore("-") // linux / windows / macos (Gradle's own family names)
+    val arch = platform.substringAfter("-") // x86_64 / aarch64 / arm64
     configurations.consumable("nativeRuntimeElements-${platform}") {
         attributes {
             attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
@@ -334,7 +344,7 @@ val nativeVariants = nativePlatforms.map { platform ->
             attribute(OperatingSystemFamily.OPERATING_SYSTEM_ATTRIBUTE, objects.named(osFamily))
             attribute(
                 MachineArchitecture.ARCHITECTURE_ATTRIBUTE,
-                objects.named(if (arch == "aarch64") MachineArchitecture.ARM64 else MachineArchitecture.X86_64)
+                objects.named(machineArchitecture(arch))
             )
         }
         outgoing {
@@ -367,7 +377,7 @@ val openvinoVariants = nativePlatforms.filter { platform ->
             attribute(OperatingSystemFamily.OPERATING_SYSTEM_ATTRIBUTE, objects.named(osFamily))
             attribute(
                 MachineArchitecture.ARCHITECTURE_ATTRIBUTE,
-                objects.named(if (arch == "aarch64") MachineArchitecture.ARM64 else MachineArchitecture.X86_64)
+                objects.named(machineArchitecture(arch))
             )
         }
         outgoing {

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A DJL ([Deep Java Library](https://djl.ai/)) engine plugin that runs ExecuTorch (`.pte`) models. DJL 0.36.0 only supports the deprecated TorchScript export API; this engine adds ExecuTorch as a *separate* DJL engine so PyTorch models exported via the newer ExecuTorch backend can run under DJL, and to allow gradual migration off TorchScript. CPU-only, limited NDArray support. Group/coordinates: `org.measly:djl-executorch-engine`.
 
-Supported platforms: `linux-x86_64`, `linux-aarch64` and `windows-x86_64`. **All three ship the `devtools` runtime variant** — the event tracer behind opt-in profiling — so `EtEngine.devtoolsAvailable()` answers `true` everywhere as of pin `1.4.1-3`. It is still the contract, never the platform name: the list lives in `native/variant_select.sh` (`ET_DEVTOOLS_SUPPORTED_PLATFORMS`) and a platform can leave it, and an explicit `ET_RUNTIME_VARIANT=logging` build answers `false` on an otherwise provisioned platform. `bare` remains a Linux-only benchmarking build, and `ET_RUNTIME_VARIANT` still overrides the list for benchmarking.
+Supported platforms: `linux-x86_64`, `linux-aarch64`, `windows-x86_64` and `macos-arm64` (Apple silicon only, minimum macOS 14.0; added at pin `1.5.1-3`). **All four ship the `devtools` runtime variant** — the event tracer behind opt-in profiling — so `EtEngine.devtoolsAvailable()` answers `true` everywhere. It is still the contract, never the platform name: the list lives in `native/variant_select.sh` (`ET_DEVTOOLS_SUPPORTED_PLATFORMS`) and a platform can leave it, and an explicit `ET_RUNTIME_VARIANT=logging` build answers `false` on an otherwise provisioned platform. `bare` remains a benchmarking build for Linux and macOS (never Windows), and `ET_RUNTIME_VARIANT` still overrides the list for benchmarking.
 
 ## Two-layer architecture
 
@@ -14,7 +14,7 @@ Supported platforms: `linux-x86_64`, `linux-aarch64` and `windows-x86_64`. **All
 - `engine/` — the DJL SPI implementation. `EtEngineProvider` is registered via `META-INF/services/ai.djl.engine.EngineProvider`. `EtEngine` (rank 10) → `EtModel` (loads `.pte`, owns the native handle) → `EtSymbolBlock` (runs `forward()`, marshals `NDList` ↔ `EtTensor[]`) → `EtNDManager`/`EtNDArray` (minimal tensor factory).
 - `jni/` — the JNI boundary. `EtNative` holds the `native` method declarations and loads the `.so` on class init; `EtTensor`/`EtMethodMeta` are the marshalling structs.
 - `translate/` — DJL `Translator` support types.
-- `LibUtils` resolves and loads the native library: `EXECUTORCH_LIBRARY_PATH` env override wins; otherwise the `.so`/`.dll` is extracted from the classpath (`/native/<platform>/`) into a **content-addressed cache** (`~/.cache/executorch-djl/<sha256>/` on Linux, `%LOCALAPPDATA%\executorch-djl\<sha256>\` on Windows) and `System.load`ed. Windows can't delete a loaded DLL, hence the stable per-content dir. Keep `LibUtils.libName` in sync with `nativeLibName` in `build.gradle.kts`.
+- `LibUtils` resolves and loads the native library: `EXECUTORCH_LIBRARY_PATH` env override wins; otherwise the `.so`/`.dll` is extracted from the classpath (`/native/<platform>/`) into a **content-addressed cache** (`~/.cache/executorch-djl/<sha256>/` on Linux, `~/Library/Caches/executorch-djl/<sha256>/` on macOS, `%LOCALAPPDATA%\executorch-djl\<sha256>\` on Windows; `XDG_CACHE_HOME` wins off Windows) and `System.load`ed. Windows can't delete a loaded DLL, hence the stable per-content dir. Keep `LibUtils.libName` in sync with `nativeLibName` in `build.gradle.kts` (`.so` / `.dll` / `.dylib`).
 
 **Native layer** (`native/`)
 - `core/et_runtime.{h,cpp}` — a **JNIEnv-free** C++ core (`measly::et::EtRuntime`) that wraps the
@@ -51,7 +51,7 @@ Supported platforms: `linux-x86_64`, `linux-aarch64` and `windows-x86_64`. **All
 The engine links against the ExecuTorch runtime, but that runtime is **downloaded**, not compiled. CMake `FetchContent`s a hash-pinned, build-attested tarball published by the separate [`executorch-runtime-dist`](https://github.com/measly-java-learning/executorch-runtime-dist) repo. The pin lives in `native/cmake/EtRuntimePin.cmake` (**generated — do not hand-edit**; bump by replacing the whole file with the asset from the next `v<etver>-<pkgrev>` release, then re-applying the comment header). The SHA256 change is the supply-chain review gate. **After a pin bump, re-run `./native/gen_clangd_db.sh`** — the clangd database is refreshed only by that script, so it otherwise keeps resolving against the previous runtime's headers, silently and with no warning.
 
 - **Escape hatch**: set `ET_INSTALL=/path/to/et-install` to link an existing runtime tree; CMake then skips the download.
-- ExecuTorch runtime version is currently `1.5.1` (pin `1.5.1-1`); mirrored in `EtEngine.EXECUTORCH_VERSION`.
+- ExecuTorch runtime version is currently `1.5.1` (pin `1.5.1-3`); mirrored in `EtEngine.EXECUTORCH_VERSION`.
 - The pin file defines `et_runtime_dist_url(<variant> <row> <out_url> <out_sha>)` and
   `native/CMakeLists.txt` resolves rows through it. Do not rebuild `ET_RUNTIME_URL_<variant>_<row>`
   names by hand: an unpublished pair expands to an empty string and surfaces as an opaque
@@ -65,12 +65,13 @@ The engine links against the ExecuTorch runtime, but that runtime is **downloade
   one workspace arena is shared across delegate instances; and the `devtools` variant is built
   **with** logging, so it is not a logging-free comparison point in `native/build_variants.sh` —
   only `bare` is.
-- A post-link CMake guard (`assert_xnnpack_registered.cmake`, Linux only) fails the build if the XNNPACK backend registration got GC'd out of the `.so`. Windows covers the same property at runtime via the Catch2 suite executing an XNNPACK-delegated `add.pte`.
+- A post-link CMake guard (`assert_xnnpack_registered.cmake`, Linux and macOS — `nm` works on Mach-O unchanged) fails the build if the XNNPACK backend registration got GC'd out of the `.so`. Windows covers the same property at runtime via the Catch2 suite executing an XNNPACK-delegated `add.pte`.
 - The runtime's first-party custom op `etnp::lstm` is whole-archived into the shim when the tarball
   ships `lib/cmake/ETNPExtras/ETNPExtras.cmake` (auto-detected in `native/CMakeLists.txt`). **Both
-  Linux tarballs ship it**, x86_64 and aarch64 — aarch64 gained it when the platform moved to
-  `devtools`, verified at pin `1.4.1-3`. The Windows tarball does not, which is the whole reason
-  `LstmModelIT` is gated at all. That gate tests the OS rather than querying the op, which is the
+  Linux tarballs and the macOS tarball ship it** — aarch64 gained it when the platform moved to
+  `devtools` (pin `1.4.1-3`), macos-arm64 has had it from its first pin (`1.5.1-3`). The Windows
+  tarball does not, which is the whole reason `LstmModelIT` is gated at all; the gate excludes
+  Windows rather than requiring Linux. That gate tests the OS rather than querying the op, which is the
   wrong shape by this file's own rule; issue #64 tracks exposing custom-op registration the way
   `EtNative.backendRegistered` exposes backends.
 - **Windows links the `-static` (`/MT`) pin row** so the shipped DLL needs no VC++ redistributable.
@@ -123,6 +124,30 @@ There is no container on Windows (the manylinux image only bakes the glibc floor
 - **A JDK for headers only** — set `JAVA_HOME` to any JDK; the build compiles against `include/win32/jni_md.h` and never links `libjvm`. CI binds JDK 8 deliberately (oldest supported `jni.h` = widest runtime compatibility), but any JDK's headers work.
 
 `-DCMAKE_BUILD_TYPE=Release` is passed on every platform, for two independent reasons. On Windows it's an ABI constraint: MSVC encodes the CRT flavour into every object and refuses to mix them, and the pinned runtime tarball is built Release (`/MD`), so a non-Release shim fails to link with `LNK2038` `RuntimeLibrary`/`_ITERATOR_DEBUG_LEVEL` mismatches. GCC/ELF has no such ABI tag, but leaving `CMAKE_BUILD_TYPE` unset there is not a no-op either: with none given, CMake adds no `-O` flag and the compiler's own default is `-O0` — every Linux/macOS shim build was unoptimized until this was fixed, **including the artifact CI stages into the released JAR**. Measured end-to-end through `EtSymbolBlock` on a 41-input model: ~104.9us at the old (accidental) `-O0` vs ~39.9us at `-O3`, roughly 2.6x. Output is `executorch_djl.dll` (no `lib` prefix), staged into `src/main/resources/native/windows-x86_64/`.
+
+#### macOS build
+
+No container on macOS either: `native/build.sh` detects Darwin and builds natively with Apple clang
+(`JAVA_HOME=$(/usr/libexec/java_home)`, `cmake` + `ninja` from Homebrew). Output is
+`libexecutorch_djl.dylib`, staged into `src/main/resources/native/macos-arm64/`. Things that bite:
+
+- **Deployment target.** `native/CMakeLists.txt` sets `CMAKE_OSX_DEPLOYMENT_TARGET=14.0` and
+  `CMAKE_OSX_ARCHITECTURES=arm64` **before `project()`** (they are ignored after), matching the
+  runtime tarball's minos. ld64 only warns on a mismatch, so `native/tests/check_macos_dylib.sh`
+  (minos <= 14.0, arm64 only, `/usr/lib` deps only) is the real gate; CI runs it before upload.
+- **Platform detection order.** Apple silicon's `uname -m` and `CMAKE_SYSTEM_PROCESSOR` both read
+  `arm64`, the token the Linux aarch64 arm matches — Darwin/APPLE must be tested *first* everywhere
+  (`build.sh`, `variant_select.sh`, `CMakeLists.txt`), or a Mac resolves to `linux-aarch64`.
+- **BSD userland and bash 3.2.** No `grep -P`/`-z`, no `nproc`, no `mapfile`/`declare -A` under
+  `/bin/bash` (which is what Gradle's `Exec` and `#!/bin/bash` reach). `native/portable.sh` holds the
+  replacements (`et_cmake_set_value`, `et_kv`, `et_ncpu`, `et_sha256_check`, `et_host_os`); use them
+  rather than reintroducing the GNU idiom.
+- **flatcc redefines `aligned_alloc` under clang.** The devtools tarball's
+  `flatcc/portable/paligned_alloc.h` installs a function-like `aligned_alloc` macro on Apple clang
+  (GCC on glibc is spared by `_ISOC11_SOURCE`), which breaks a plain `std::aligned_alloc(...)` call.
+  `native/core/staging.h` calls `(std::aligned_alloc)(...)`; keep the parentheses.
+- **No LeakSanitizer** on Apple arm64 (`build_qa.sh` runs ASan + UBSan only), **no OpenVINO** delegate
+  or bundle, and `native/ubsan_gate.sh` is Linux-only.
 
 ### JVM build/test (Gradle, JDK 17)
 

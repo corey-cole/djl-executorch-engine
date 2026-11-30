@@ -156,7 +156,7 @@ jobs:
   # Windows amd64: a sibling job rather than a matrix row, because the linux rows are container-based
   # (manylinux bakes the glibc floor into the image) and Windows has no container. Both jobs upload
   # under the executorch-libs-* pattern, so publish.yml and native-build.yml consume them unchanged.
-  # A future macOS platform would follow this same shape. Mirrors executorch-runtime-dist's release.yml.
+  # build-executorch-shim-macos below follows this same shape. Mirrors executorch-runtime-dist's release.yml.
   build-executorch-shim-windows:
     runs-on: windows-2022
     permissions:
@@ -292,5 +292,90 @@ jobs:
           name: executorch-libs-windows-x86_64
           # Whole staged tree, matching the Linux rows: the shim, its licences, and the OpenVINO
           # bundle that build.sh stages here.
+          path: ${{ github.workspace }}/src/main/resources/native/**
+          compression-level: 1
+
+  # macOS arm64 (Apple silicon): a sibling job for the same reason as Windows -- no container. The
+  # floor a container would bake in is set by the deployment target instead, which
+  # native/CMakeLists.txt pins (14.0, arm64) before project() whatever host builds it, and which
+  # check_macos_dylib.sh asserts before upload. macos-15 matches the runner executorch-runtime-dist's
+  # build-macos job uses for the tarball this links. Uploads under executorch-libs-*, so publish.yml
+  # and native-build.yml consume it unchanged.
+  build-executorch-shim-macos:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout djl-executorch-engine repository
+        uses: actions/checkout@v7
+
+      # Provenance gate, as on the other rows.
+      - name: Verify ExecuTorch runtime provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="$(grep -oE 'https://[^"]*devtools-macos-arm64\.tar\.gz' native/cmake/EtRuntimePin.cmake | head -1)"
+          test -n "${url}" || { echo "no devtools macos-arm64 URL in EtRuntimePin.cmake"; exit 1; }
+          curl -fL -o runtime.tgz "${url}"
+          gh attestation verify runtime.tgz --repo measly-java-learning/executorch-runtime-dist
+          rm -f runtime.tgz
+
+      # JDK 8 for the build, deliberately, as on the other rows: the oldest supported jni.h is the
+      # widest runtime compatibility. Headers only -- the shim never links libjvm. Gradle gets 17 below.
+      - id: jdk8
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: 8
+
+      # The runner image carries cmake; ninja is installed if absent. build.sh asserts both, never
+      # installs them, so this is the one place the toolchain is provisioned.
+      - name: Provision ninja
+        run: command -v ninja >/dev/null || brew install ninja
+
+      - name: Build the libexecutorch_djl shim
+        env:
+          JAVA_HOME: ${{ steps.jdk8.outputs.path }}
+        run: ./native/build.sh
+
+      # The properties the linker does not enforce: minos <= 14.0, arm64 only, system deps only.
+      # Before the upload so a dylib that would not load on an older macOS is never published.
+      - name: Assert the dylib's deployment target, architecture and dependencies
+        run: ./native/tests/check_macos_dylib.sh
+
+      # Catch2 + leak harness under ASan + UBSan (Apple clang). No LeakSanitizer on Apple arm64, so
+      # the harness here proves ASan-clean staging and grow==0; the Linux rows prove no leaks.
+      - name: QA the libexecutorch_djl shim
+        run: ./native/build_qa.sh
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      # The full JVM suite runs HERE: build-java-package is an ubuntu job, so it never loads this
+      # dylib, and without this step no CI runner would execute the macOS loader, the .dylib
+      # extraction path, ProfilingIT's devtools-present arm or LstmModelIT on Apple silicon.
+      # openvinoUnsupportedTest is the delegate-absent leg: macOS ships no OpenVINO delegate.
+      - name: JVM tests
+        run: ./gradlew test leakTest oomTest openvinoUnsupportedTest
+
+      - name: Shell tests (variant selection, pin resolution, notices)
+        env:
+          NOTICES_DIR: src/main/resources/native/macos-arm64/licenses
+          NOTICES_REQUIRED: "1"
+        run: |
+          ./native/tests/variant_select.sh
+          ./native/tests/build_config.sh
+          ./native/tests/cmake_resolution.sh
+          ./native/tests/openvino_pin_selector.sh
+          ./native/tests/notices_staged.sh
+
+      - name: Store libexecutorch_djl shim
+        uses: actions/upload-artifact@v7
+        with:
+          name: executorch-libs-macos-arm64
           path: ${{ github.workspace }}/src/main/resources/native/**
           compression-level: 1
