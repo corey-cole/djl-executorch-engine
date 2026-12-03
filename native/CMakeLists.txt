@@ -232,10 +232,13 @@ endif()
 # ET_CHECK_MSG aborts the process at .so-load static-init time (confirmed: aten::_log_softmax.out
 # collided in ./gradlew test).
 #
-# Not every platform's tarball builds it, though: at this pin, Windows does not (issue #46 tracks
-# turning EXECUTORCH_BUILD_KERNELS_OPTIMIZED on there; a first attempt found the /MT build doesn't
-# yet compile). `if(TARGET ...)` is the established way this codebase (and upstream itself, e.g.
-# executorch/test/openvino/CMakeLists.txt) detects that, rather than branching on platform name.
+# Every platform's tarball ships it as of pin 1.6.0-1. Windows was the holdout until ExecuTorch
+# 1.6.0, whose c10 headers need C++20 under MSVC and whose Windows package exports cxx_std_20 to
+# match. `if(TARGET ...)` stays the detection rather than branching on platform name -- the
+# established way in this codebase (and upstream itself, e.g. executorch/test/openvino/CMakeLists.txt)
+# -- so a runtime built without KERNELS_OPTIMIZED still links, against portable_ops_lib. On Windows
+# the nm-based guard below does not run: the Catch2 suite and ./gradlew test, which execute
+# non-delegated ops that only this library registers there, are what prove it survived the link.
 if(TARGET optimized_native_cpu_ops_lib)
   set(ET_OPS_LIB optimized_native_cpu_ops_lib)
 else()

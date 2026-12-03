@@ -196,13 +196,16 @@ bool pteUsesBackend(const std::string& ptePath, const std::string& backend);
 // published for fewer platforms -- so the second case is real, not hypothetical.
 bool isBackendRegistered(const std::string& backend);
 
-// The numeric type OpenVINO will use for CPU inference on this host ("f32", "bf16", ...), or
+// OpenVINO's own default CPU inference precision on this host ("f32", "bf16", ...), or
 // "unavailable" if it cannot be determined.
 //
-// Reads through a FRESHLY CREATED ov::Core, not the Core the delegate built inside OpenvinoBackend.
-// Those agree today because the choice derives from CPU capability alone; if per-model precision
-// control is ever added they could diverge, and this would have to read through the delegate --
-// which ExecuTorch exposes no way to do.
+// Reads through a FRESHLY CREATED ov::Core, so it reports what OpenVINO picks when nothing sets
+// INFERENCE_PRECISION_HINT -- derived from CPU capability alone. That is NOT what a delegated model
+// computes in. Since ExecuTorch 1.6.0, OpenvinoBackend::init() sets the hint on its own Core at
+// import: the program's "inference_precision" compile spec when present, else "f32" on a CPU device
+// (backends/openvino/runtime/OpenvinoBackend.cpp). ExecuTorch exposes no way to read that Core's
+// value back, so this cannot report the per-model precision; it answers only whether the host has
+// the bf16 hardware that makes a bf16-lowered program worthwhile.
 //
 // Creating a Core loads the CPU plugin and is not cheap. This is an on-demand diagnostic: never
 // call it on the hot path or during model load.

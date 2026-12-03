@@ -46,10 +46,10 @@ is not distributable.**
 - `manylinux2014` → glibc 2.17 (maximum reach; matches what PyTorch/ONNX Runtime ship) — **not achievable for us, see below.**
 
 **The floor is decided *for* us by a build-time dependency, not chosen.** ExecuTorch hard-pins torch
-(`install_requirements.py`: `torch==2.13.0` at ET 1.4.1, `torch==2.14.0` at the current ET 1.5.1), and
-the ExecuTorch runtime build *imports* torch at configure time (`find_package_torch_headers`,
-`CMakeLists.txt:718` at ET 1.5.1). But `torch 2.13.0`'s `libtorch_cpu.so` requires **`GLIBC_2.28`**
-(measured: `objdump -T` on the wheel's `.so`), and the `2.14.0+cpu` wheel is likewise tagged
+(`install_requirements.py`: `torch==2.13.0` at ET 1.4.1, `torch==2.14.0` at ET 1.5.1, `torch==2.15.0`
+at the current ET 1.6.0), and the ExecuTorch runtime build *imports* torch at configure time
+(`find_package_torch_headers`, `CMakeLists.txt:718` at ET 1.5.1). But `torch 2.13.0`'s `libtorch_cpu.so` requires **`GLIBC_2.28`**
+(measured: `objdump -T` on the wheel's `.so`), and the `2.14.0+cpu` and `2.15.0+cpu` wheels are likewise tagged
 `manylinux_2_28` (not re-measured). So `import torch` cannot load in a `manylinux2014` (glibc 2.17)
 container — the ET runtime build fails there regardless of Python version. The build container must be
 **`manylinux_2_28`** (and Python **3.12** / `cp312`, since torch 2.13.0 shipped no cp310 wheels). Because
@@ -305,8 +305,8 @@ seed (and, where the bug is upstream, an ExecuTorch issue).
   tree as a release asset / internal artifact?** The latter turns Stage A into a manual/scheduled
   job and makes per-commit CI cheap. Likely preferable given the build cost.
 - ~~**Which glibc floor do we commit to?**~~ **RESOLVED: glibc 2.28 (`manylinux_2_28` + cp312).**
-  Forced by torch (2.13.0 measured, 2.14.0 tagged) needing `GLIBC_2.28` at ET-build configure time — see
-  "The floor is decided *for* us" above. 2.17/`manylinux2014` is off the table for ET 1.4.1 and 1.5.1.
+  Forced by torch (2.13.0 measured, 2.14.0 and 2.15.0 tagged) needing `GLIBC_2.28` at ET-build configure time — see
+  "The floor is decided *for* us" above. 2.17/`manylinux2014` is off the table for ET 1.4.1 through 1.6.0.
 - **aarch64 strategy** — native ARM runners vs. cross-compile vs. emulation (slow).
 - **Reproducibility** — pin ExecuTorch submodule SHAs (the spike used `--depth 1
   --shallow-submodules`, which is *not* reproducible and must be replaced for CI).

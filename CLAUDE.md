@@ -51,7 +51,7 @@ Supported platforms: `linux-x86_64`, `linux-aarch64`, `windows-x86_64` and `maco
 The engine links against the ExecuTorch runtime, but that runtime is **downloaded**, not compiled. CMake `FetchContent`s a hash-pinned, build-attested tarball published by the separate [`executorch-runtime-dist`](https://github.com/measly-java-learning/executorch-runtime-dist) repo. The pin lives in `native/cmake/EtRuntimePin.cmake` (**generated — do not hand-edit**; bump by replacing the whole file with the asset from the next `v<etver>-<pkgrev>` release, then re-applying the comment header). The SHA256 change is the supply-chain review gate. **After a pin bump, re-run `./native/gen_clangd_db.sh`** — the clangd database is refreshed only by that script, so it otherwise keeps resolving against the previous runtime's headers, silently and with no warning.
 
 - **Escape hatch**: set `ET_INSTALL=/path/to/et-install` to link an existing runtime tree; CMake then skips the download.
-- ExecuTorch runtime version is currently `1.5.1` (pin `1.5.1-3`); mirrored in `EtEngine.EXECUTORCH_VERSION`.
+- ExecuTorch runtime version is currently `1.6.0` (pin `1.6.0-1`); mirrored in `EtEngine.EXECUTORCH_VERSION`.
 - The pin file defines `et_runtime_dist_url(<variant> <row> <out_url> <out_sha>)` and
   `native/CMakeLists.txt` resolves rows through it. Do not rebuild `ET_RUNTIME_URL_<variant>_<row>`
   names by hand: an unpublished pair expands to an empty string and surfaces as an opaque
@@ -81,18 +81,23 @@ The engine links against the ExecuTorch runtime, but that runtime is **downloade
   so `cmake_resolution.sh` can prove the row is a real choice. MSVC does **not** reliably diagnose a
   CRT mismatch (no `LNK2038`, not even an `LNK4098`), so `native/tests/check_windows_crt.sh` is the
   real gate; it runs over both the shim tree and the QA tree.
-- **`find_package(executorch)` supplies no language standard.** ExecuTorch's headers require C++17 and
-  enforce it with a hard `#error` in `runtime/platform/compiler.h`, but the installed CMake package
-  exports **no** `INTERFACE_COMPILE_FEATURES` on any target — verified on both Linux and Windows
-  builds of v1.3.1. `native/CMakeLists.txt` therefore states the standard itself
-  (`CMAKE_CXX_STANDARD 20` + `CMAKE_CXX_STANDARD_REQUIRED ON`); do **not** delete those as redundant.
-  Removing them breaks MSVC only — GCC defaults to `gnu++17` and masks it — surfacing as
+- **`find_package(executorch)` supplies no language standard on Linux or macOS.** ExecuTorch's
+  headers require C++17 and enforce it with a hard `#error` in `runtime/platform/compiler.h`, but the
+  installed CMake package exports **no** `INTERFACE_COMPILE_FEATURES` there (verified on Linux and
+  Windows builds of v1.3.1). From ExecuTorch 1.6.0 the **Windows** tarballs do export `cxx_std_20` on
+  `executorch_core`: the vendored c10 headers that the optimized kernels need use C++20-only calls
+  under MSVC, so every Windows target linking ExecuTorch compiles at C++20 whatever we set.
+  `native/CMakeLists.txt` still states the standard itself (`CMAKE_CXX_STANDARD 20` +
+  `CMAKE_CXX_STANDARD_REQUIRED ON`), because on Linux and macOS nothing else does, and it matches what
+  Windows imposes; do **not** delete those as redundant. Before 1.6.0, removing them broke MSVC only
+  (GCC defaults to `gnu++17` and masks it), surfacing as
   `fatal error C1189: #error: "You need C++17 to compile ExecuTorch"`. Measured on MSVC 19.51: the
-  compiler defaults to `_MSVC_LANG=201402`, i.e. C++14, so the flag is doing real work.
+  compiler defaults to `_MSVC_LANG=201402`, i.e. C++14. Compile features only raise a target's
+  standard, so neither setting can lower the other.
 
 ### glibc floor (important for releases)
 
-ExecuTorch 1.5.1 pins `torch==2.14.0`, whose wheel needs **glibc ≥ 2.28** (it is tagged `manylinux_2_28`; the floor was first measured on 2.13.0). So the shipped `.so` must be built inside a `manylinux_2_28` container to keep that floor (covers RHEL/Rocky 8+, Ubuntu 20.04+, Debian 11+). Building on the host produces a `.so` linked against host glibc that **breaks the floor** — fine for local `./gradlew test`, never for a release.
+ExecuTorch 1.6.0 pins `torch==2.15.0`, whose wheel needs **glibc ≥ 2.28** (its x86_64 and aarch64 CPU wheels are tagged `manylinux_2_28`; the floor was first measured on 2.13.0). So the shipped `.so` must be built inside a `manylinux_2_28` container to keep that floor (covers RHEL/Rocky 8+, Ubuntu 20.04+, Debian 11+). Building on the host produces a `.so` linked against host glibc that **breaks the floor** — fine for local `./gradlew test`, never for a release.
 
 ## Build & test
 
@@ -334,10 +339,14 @@ double for no new defect class.
   row), and `OpenVinoColdProbeTest` probes from a JVM that has loaded no model — which is why it is
   alone in its class, since `openvinoTest` forks per class and any delegated load in the same
   process makes a later probe succeed on an already-resident graph.
-  `EtEngine.openVinoInferencePrecision()`
-  reports whether this host computes in `f32` or `bf16`, which is what keeps the parity test's
-  `atol=1e-2` honest — **never tighten it**, both values are correct and the bound would then assert
-  which machine CI allocated. Bumping the vendored OpenVINO version touches four places across the
+  `EtEngine.openVinoInferencePrecision()` reports OpenVINO's **own default** on this host (`bf16`
+  on avx512_bf16/AMX hardware, `f32` elsewhere), **not** what a delegated model computes in. Since
+  ExecuTorch 1.6.0 the delegate sets `INFERENCE_PRECISION_HINT` on its Core at import — the
+  program's `inference_precision` compile spec if it was lowered with one, otherwise `f32` — and
+  ExecuTorch offers no way to read that back. Do not present the probe as the model's precision. The
+  parity test's `atol=1e-2` predates that pin, when bf16 hosts landed ~2.5e-3 out; its fixture now
+  computes in f32 everywhere, so the bound is conservative rather than load-bearing. Tighten it only
+  with evidence from a bf16 host, since CI does not guarantee one. Bumping the vendored OpenVINO version touches four places across the
   tree — `docs/openvino-version-bump.md` is the checklist, and the coupling tests name it when they
   fail. Design: `docs/superpowers/specs/2026-08-16-openvino-linux-x86_64-design.md`.
 - `weight_cache_enabled` is deliberately **not** exposed. `XnnpackBackend::execute()` holds a second process-global mutex (`weights_cache_mutex_`) for the whole delegate call whenever a model uses the cache, which would undo everything `workspaceSharingMode=disabled` buys. It is off in our pin (`EXECUTORCH_XNNPACK_ENABLE_WEIGHT_CACHE=OFF`), which is what makes the `disabled` numbers above real — treat a pin bump that flips it as a performance regression. To enable it anyway no rebuild is needed: the macro guards only the *default*, and `XNNWeightsCache` is compiled into the shipped `libxnnpack_backend.a`. Set `weight_cache_enabled` (a **bool**) in the same `LoadBackendOptionsMap` built in `native/core/et_runtime.cpp`, and keep those models off the hot path.

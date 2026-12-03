@@ -519,8 +519,10 @@ Java_org_measly_executorch_jni_EtNative_setOpenVinoLibPathIfAbsent(
     return nullptr;  // OOM already pending; setenv with a null value would be UB
   }
   // setenv is POSIX-only; MSVC exposes _putenv_s (same "set, overwrite, return 0 on success"
-  // contract, declared in <cstdlib> alongside setenv). OpenVINO is linux-only, so on Windows this
-  // is dead-but-compilable -- which is exactly the point of the branch: the shim builds there.
+  // contract, declared in <cstdlib> alongside setenv). On Windows the delegate reads the variable
+  // with GetEnvironmentVariableW (ExecuTorch 1.6.0's upstream Windows port), not the CRT's getenv.
+  // That still sees this value: the UCRT's _putenv_s updates the process environment block as well
+  // as its own copy. The Windows openvinoTest run is the proof.
 #ifdef _WIN32
   const int rc = _putenv_s("OPENVINO_LIB_PATH", value);
 #else

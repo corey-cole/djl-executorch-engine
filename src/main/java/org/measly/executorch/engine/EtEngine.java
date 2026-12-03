@@ -14,7 +14,7 @@ public final class EtEngine extends Engine {
     /** The DJL engine name this plugin registers: {@value}. */
     public static final String ENGINE_NAME = "ExecuTorch";
     static final int RANK = 10;
-    static final String EXECUTORCH_VERSION = "1.5.1"; // pinned ExecuTorch runtime version
+    static final String EXECUTORCH_VERSION = "1.6.0"; // pinned ExecuTorch runtime version
 
     /**
      * JVM flag controlling the intra-op (XNNPACK) thread pool size, e.g.
@@ -179,17 +179,23 @@ public final class EtEngine extends Engine {
     }
 
     /**
-     * The numeric type OpenVINO will use for CPU inference on this host, e.g. {@code "f32"} or
+     * OpenVINO's own default CPU inference precision on this host, e.g. {@code "f32"} or
      * {@code "bf16"}, or {@code "unavailable"} when it cannot be determined.
      *
-     * <p>OpenVINO selects this from the CPU it lands on rather than from how the model was
-     * compiled: on avx512_bf16/AMX hardware it computes in bf16, elsewhere in f32. Both are
-     * correct, and the difference against an f32 golden is ~2.5e-3 versus ~6e-8 — which is why
-     * OpenVINO parity tests use a loose tolerance. This exists so that looseness stays observable
-     * instead of hiding a silent shift.
+     * <p><b>This is not the precision an ExecuTorch-delegated model computes in.</b> It is what
+     * OpenVINO picks when nothing sets {@code INFERENCE_PRECISION_HINT}, read through a
+     * <b>freshly created</b> Core: {@code "bf16"} on avx512_bf16/AMX hardware, {@code "f32"}
+     * elsewhere. Since ExecuTorch 1.6.0 the delegate never leaves the hint unset on a CPU. At
+     * import it applies the program's {@code inference_precision} compile spec ({@code f32},
+     * {@code f16} or {@code bf16}) when the {@code .pte} was lowered with one, and {@code f32}
+     * otherwise — including for a {@code .pte} exported before 1.6.0. So a model lowered with only
+     * a {@code device} spec computes in f32 whatever this returns. ExecuTorch exposes no way to read
+     * the precision back from the delegate's own Core.
      *
-     * <p>Reports what a <b>freshly created</b> Core would choose, not a reading from the Core the
-     * delegate built. Those agree today because the choice derives from CPU capability alone.
+     * <p>What the value is good for: whether this host has the hardware that makes lowering with
+     * {@code inference_precision=bf16} worthwhile. A {@code "bf16"} answer means OpenVINO would
+     * choose bf16 here unprompted, so a bf16-lowered program trades accuracy for speed on it; an
+     * {@code "f32"} answer means it has no bf16 units to gain from.
      *
      * <p>Creating a Core loads the CPU plugin and is not cheap. This is an on-demand diagnostic:
      * do not call it on the hot path or during model load. It returns {@code "unavailable"} rather

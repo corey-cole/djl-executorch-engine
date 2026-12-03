@@ -32,8 +32,10 @@ a runtime the committed fixture's blob cannot be imported by fails at *model loa
   regressed.
 - **No symlink is ever created.** `OPENVINO_LIB_PATH` names the versioned file; `$ORIGIN` resolves
   the rest. Verified against the shipped bundle.
-- **`atol=1e-2` in the parity test.** A new OpenVINO does not justify tightening it — the bound is
-  about which CPU the test lands on, not which version it runs.
+- **`atol=1e-2` in the parity test.** A new OpenVINO does not justify tightening it. It was sized
+  for the CPU the test lands on (bf16 hosts landed ~2.5e-3 out). Since ExecuTorch 1.6.0 the
+  delegate pins f32 unless the program says otherwise, so the bound is now conservative. Tightening
+  it is an ExecuTorch-side decision that needs evidence from a bf16 host, not an OpenVINO-bump one.
 - **No Java file lists the bundle's libraries.** `MANIFEST`'s `libs` and `c_library` are generated
   from the staged tree by `native/build.sh`. If you find yourself adding a filename to a `List<String>`
   in `OpenVinoRuntime`, something has regressed.
