@@ -286,6 +286,18 @@ jobs:
           & $bash -c './native/tests/openvino_version_coupling.sh windows-x86_64'
           if ($LASTEXITCODE -ne 0) { throw "openvino_version_coupling failed (exit $LASTEXITCODE)" }
 
+      # From pin 1.6.0-1 the DLL whole-archives optimized_native_cpu_ops_lib, which carries MPL-2.0
+      # Eigen, so the Eigen notice is an obligation on the Windows jar too -- not just Linux/macOS.
+      - name: Assert the staged license notices
+        shell: pwsh
+        env:
+          NOTICES_DIR: src/main/resources/native/windows-x86_64/licenses
+          NOTICES_REQUIRED: "1"
+        run: |
+          $bash = "${env:ProgramFiles}\Git\bin\bash.exe"
+          & $bash -c './native/tests/notices_staged.sh'
+          if ($LASTEXITCODE -ne 0) { throw "notices_staged failed (exit $LASTEXITCODE)" }
+
       - name: Store executorch_djl shim
         uses: actions/upload-artifact@v7.0.2
         with:

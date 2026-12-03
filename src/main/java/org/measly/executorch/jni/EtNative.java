@@ -202,7 +202,10 @@ public final class EtNative {
     public static native String setOpenVinoLibPathIfAbsent(String path);
 
     /**
-     * Reads the numeric type OpenVINO will use for CPU inference on this host.
+     * Reads OpenVINO's own default CPU inference precision on this host, through a freshly created
+     * Core. Not the precision a delegated model computes in: since ExecuTorch 1.6.0 the delegate
+     * sets that from the program's {@code inference_precision}, defaulting to f32. See
+     * {@code EtEngine.openVinoInferencePrecision()}.
      *
      * @param libPath absolute path to the OpenVINO C library file
      * @return e.g. {@code f32} or {@code bf16}, or {@code unavailable}

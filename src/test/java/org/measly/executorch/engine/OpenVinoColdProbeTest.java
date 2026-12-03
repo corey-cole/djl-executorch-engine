@@ -34,8 +34,9 @@ class OpenVinoColdProbeTest {
         OpenVinoRuntime.ensureExtracted();
 
         String precision = EtEngine.openVinoInferencePrecision();
-        // The VALUE is not asserted -- it is a property of the CPU this happens to run on, and
-        // asserting it would assert the hardware. What is asserted is that the read succeeded from
+        // The VALUE is not asserted -- it is OpenVINO's default for the CPU this happens to run on
+        // (not what a delegated model computes in), and asserting it would assert the hardware.
+        // What is asserted is that the read succeeded from
         // a cold process, i.e. the vendored C API and its whole dependency graph resolved out of
         // one flat directory. "unavailable" means it did not.
         assertNotEquals(
